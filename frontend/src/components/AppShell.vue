@@ -110,7 +110,7 @@ const currentTitle = computed(() => {
     if (tool?.name) return tool.name
   }
   const title = route.meta.title as string | undefined
-  return title || 'Cloud SaaS Toolkit'
+  return title || 'Taulko'
 })
 
 function isRouteActive(target: string) {
@@ -192,8 +192,8 @@ provide(NOTIFICATION_KEY, notifications)
   <div class="app">
     <aside class="sidebar" :class="{ collapsed: sidebarCollapsed }">
       <div class="brand">
-        <div class="brand-logo">C</div>
-        <div class="brand-name">Cloud Toolkit</div>
+        <div class="brand-logo">T</div>
+        <div class="brand-name">Taulko</div>
         <button
           class="sidebar-collapse-btn"
           :title="sidebarCollapsed ? '展开菜单' : '收起菜单'"
@@ -274,7 +274,7 @@ provide(NOTIFICATION_KEY, notifications)
       </nav>
 
       <div class="side-card">
-        <h4>Cloud Toolkit</h4>
+        <h4>Taulko</h4>
         <p>速查、数据与图形文本工具的统一入口，权限与菜单已收口。</p>
         <button @click="router.push('/')">回到概览</button>
       </div>
@@ -289,7 +289,7 @@ provide(NOTIFICATION_KEY, notifications)
 
     <div class="main">
       <header class="topbar">
-        <span class="topbar-breadcrumb">Cloud Toolkit / <b>{{ currentTitle }}</b></span>
+        <span class="topbar-breadcrumb">Taulko / <b>{{ currentTitle }}</b></span>
         <div class="spacer" />
         <button
           class="icon-btn"

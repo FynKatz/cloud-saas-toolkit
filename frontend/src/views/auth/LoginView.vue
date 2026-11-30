@@ -49,7 +49,7 @@ function redirectByStatus() {
 
 <template>
   <AuthShell
-    title="Cloud SaaS Toolkit"
+    title="Taulko"
     subtitle="登录以继续使用"
   >
     <form class="space-y-4" @submit.prevent="handleLogin">
