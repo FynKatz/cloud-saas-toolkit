@@ -31,8 +31,10 @@ import {
 import { useParking } from '../composables/useParking'
 import { useRegions } from '../composables/useRegions'
 import { useMalls } from '../composables/useMalls'
-import { loadAMap, amapStatus, searchPlaces } from '../lib/amap'
+import { searchPlaces, type AmapPlaceResult } from '../lib/amap'
 import type { ParkingLocation } from '../types/parking'
+import L from 'leaflet'
+import 'leaflet/dist/leaflet.css'
 
 type DrawerKind = 'detail' | 'form'
 
@@ -41,7 +43,6 @@ const regions = useRegions()
 const malls = useMalls()
 
 const mapEl = ref<HTMLDivElement | null>(null)
-const formMapEl = ref<HTMLDivElement | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
 const drawer = ref<DrawerKind | null>(null)
 const selectedId = ref<string | null>(null)
@@ -53,7 +54,6 @@ const uploadFiles = ref<File[]>([])
 const uploadPreviews = ref<string[]>([])
 const existingImages = ref<string[]>([])
 const mapReady = ref(false)
-const formMapReady = ref(false)
 const mapError = ref('')
 const mapStatus = ref('')
 const mapSearch = ref('')
@@ -61,15 +61,31 @@ const locating = ref(false)
 const mapLoading = ref(false)
 const showCreateMall = ref(false)
 const newMallName = ref('')
-const formPlaceQuery = ref('')
-const formPlaceResults = ref<Array<{ name: string; address?: string; location: { lng: number; lat: number } }>>([])
+const pickerOpen = ref(false)
+const pickerReady = ref(false)
+const pickerError = ref('')
+const pickerStatus = ref('')
+const pickerQuery = ref('')
+const pickerResults = ref<AmapPlaceResult[]>([])
+const pickerSearching = ref(false)
+const pickerLocating = ref(false)
+const pickerMapEl = ref<HTMLDivElement | null>(null)
+type PlaceRegion = Pick<AmapPlaceResult, 'province' | 'city' | 'district' | 'district_code'>
+interface PickerSelection {
+  lng: number
+  lat: number
+  address: string
+  name?: string
+  region?: PlaceRegion
+}
+const pickerSelection = ref<PickerSelection | null>(null)
+const formPlaceResults = ref<AmapPlaceResult[]>([])
 const formPlaceSearching = ref(false)
 
 let map: any = null
-let formMap: any = null
-let formMarker: any = null
+let pickerMap: any = null
+let pickerMarker: any = null
 let markers: any[] = []
-let infoWindow: any = null
 const searchQuery = ref('')
 const provinceCode = ref('')
 const cityCode = ref('')
@@ -213,96 +229,111 @@ function regionText(loc: Pick<ParkingLocation, 'province' | 'city' | 'district'>
   return [loc.city, loc.district].filter(Boolean).join(' ') || loc.province || '—'
 }
 
+function regionNameEqual(left?: string, right?: string): boolean {
+  if (!left || !right) return false
+  const a = left.trim().replace(/\s+/g, '')
+  const b = right.trim().replace(/\s+/g, '')
+  if (a === b) return true
+  if (a.endsWith('市') && a.slice(0, -1) === b) return true
+  if (b.endsWith('市') && b.slice(0, -1) === a) return true
+  return false
+}
+
+function applyPlaceRegion(region?: PlaceRegion): void {
+  if (!region) return
+  const rows = regions.regions.value
+  if (!rows.length) return
+
+  let district = region.district_code
+    ? rows.find((r) => r.district_code === region.district_code)
+    : undefined
+
+  if (!district && region.district) {
+    district = rows.find(
+      (r) =>
+        regionNameEqual(r.district_name, region.district) &&
+        (!region.city ||
+          regionNameEqual(r.city_name, region.city) ||
+          regionNameEqual(r.province_name, region.city)) &&
+        (!region.province || regionNameEqual(r.province_name, region.province)),
+    )
+  }
+
+  if (district) {
+    form.province_code = district.province_code
+    form.city_code = district.city_code
+    form.district_code = district.district_code
+    return
+  }
+
+  const city = rows.find(
+    (r) =>
+      (regionNameEqual(r.city_name, region.city) ||
+        regionNameEqual(r.province_name, region.city)) &&
+      (!region.province || regionNameEqual(r.province_name, region.province)),
+  )
+  if (city) {
+    form.province_code = city.province_code
+    form.city_code = city.city_code
+    form.district_code = ''
+    return
+  }
+
+  const province = rows.find((r) => regionNameEqual(r.province_name, region.province))
+  if (province) {
+    form.province_code = province.province_code
+    form.city_code = ''
+    form.district_code = ''
+  }
+}
+
 async function init() {
   parking.refresh()
   await Promise.all([regions.load(), malls.load()])
-  initMap()
-  await nextTick()
-  initFormMap()
+  await initMap()
 }
 
 async function initMap() {
   await nextTick()
   if (!mapEl.value || mapReady.value) return
-  const status = await amapStatus()
-  if (!status.ok || !mapEl.value) {
-    mapError.value = status.error || 'AMAP_LOAD_FAILED'
-    return
-  }
   try {
-    const AMap = await loadAMap()
-    map = new AMap.Map(mapEl.value, {
+    map = L.map(mapEl.value, {
       zoom: 11,
-      center: [116.397428, 39.90923],
-      viewMode: '2D',
+      center: [39.90923, 116.397428],
+      zoomControl: false,
+      attributionControl: false,
     })
-    infoWindow = new AMap.InfoWindow({ offset: new AMap.Pixel(0, -30) })
+    addMapTiles(map)
     mapReady.value = true
     renderMarkers()
-    map.on('click', (e: any) => {
-      if (drawer.value === 'form') {
-        const lng = e.lnglat.getLng()
-        const lat = e.lnglat.getLat()
-        setFormSelection(lng, lat)
-        const picked = form.location
-        form.address = form.address || (picked
-          ? `已选坐标 ${picked.lng.toFixed(6)}, ${picked.lat.toFixed(6)}`
-          : '')
-      }
-    })
+    setTimeout(() => map?.invalidateSize(), 100)
   } catch (e) {
-    mapError.value = e instanceof Error ? e.message : 'AMAP_INIT_FAILED'
+    mapError.value = e instanceof Error ? e.message : 'MAP_INIT_FAILED'
   }
 }
 
-async function initFormMap(): Promise<void> {
-  await nextTick()
-  if (!drawer.value || drawer.value !== 'form') return
-  if (!formMapEl.value || formMapReady.value) return
-  const status = await amapStatus()
-  if (!status.ok || !formMapEl.value) return
-  try {
-    const AMap = await loadAMap()
-    formMap = new AMap.Map(formMapEl.value, {
-      zoom: 12,
-      center: [116.397428, 39.90923],
-      viewMode: '2D',
-    })
-    formMapReady.value = true
-    formMap.on('click', (e: any) => {
-      setFormSelection(e.lnglat.getLng(), e.lnglat.getLat())
-    })
-    setTimeout(() => formMap?.resize?.(), 50)
-  } catch {
-    formMapReady.value = false
-  }
+function addMapTiles(target: L.Map) {
+  L.tileLayer('https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}', {
+    subdomains: '1234',
+    maxZoom: 19,
+  }).addTo(target)
+  L.tileLayer('https://wprd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=7&x={x}&y={y}&z={z}', {
+    subdomains: '1234',
+    maxZoom: 19,
+  }).addTo(target)
 }
 
-function setFormSelection(lng: number, lat: number, address?: string) {
-  form.location = { lng, lat }
-  if (address) form.address = address
-  if (formMap) {
-    formMap.setCenter([lng, lat])
-    formMap.setZoom(16)
-    if (!formMarker) {
-      const AMap = (window as any).AMap
-      formMarker = new AMap.Marker({ anchor: 'bottom-center' })
-    }
-    formMarker.setMap(formMap)
-    formMarker.setPosition([lng, lat])
-  }
-}
-
-function clearFormSelection() {
-  form.location = null
-  if (formMap && formMarker) {
-    formMarker.setMap(null)
-    formMarker = null
-  }
+function parkingMarkerIcon(active = false) {
+  return L.divIcon({
+    className: active ? 'parking-map-marker active' : 'parking-map-marker',
+    html: '<span class="parking-marker-dot"></span>',
+    iconSize: [30, 30],
+    iconAnchor: [15, 30],
+  })
 }
 
 function clearMarkers() {
-  markers.forEach((m) => m.setMap(null))
+  markers.forEach((m) => m.remove())
   markers = []
 }
 
@@ -313,17 +344,19 @@ function renderMarkers() {
   mapLoading.value = true
   visible.forEach((loc) => {
     if (!loc.location) return
-    const marker = new (window as any).AMap.Marker({
-      position: [loc.location.lng, loc.location.lat],
-      title: loc.name,
-      anchor: 'bottom-center',
-    })
+    const marker = L.marker(
+      [loc.location.lat, loc.location.lng],
+      {
+        icon: parkingMarkerIcon(),
+        title: loc.name,
+      },
+    )
     marker.on('click', () => {
       openDetail(loc)
       setMapCenter(loc)
     })
+    marker.addTo(map)
     markers.push(marker)
-    marker.setMap(map)
   })
   mapLoading.value = false
   if (!visible.length) {
@@ -336,25 +369,27 @@ function renderMarkers() {
 
 function fitMarkers() {
   if (!map || !markers.length) return
-  const points = markers.map((m) => m.getPosition())
-  map.setFitView(markers, false, [60, 60, 60, 60])
-  mapStatus.value = `共 ${points.length} 个停车场`
+  map.fitBounds(L.latLngBounds(markers.map((m) => m.getLatLng())), {
+    padding: [60, 60],
+  })
+  mapStatus.value = `共 ${markers.length} 个停车场`
 }
 
 function setMapCenter(loc: ParkingLocation) {
   if (!map || !loc.location) return
-  map.setZoom(Math.max(map.getZoom(), 13))
-  map.setCenter([loc.location.lng, loc.location.lat])
-  if (infoWindow) {
-    infoWindow.setContent(`
+  const center: [number, number] = [loc.location.lat, loc.location.lng]
+  map.setView(center, Math.max(map.getZoom(), 13))
+  map.openPopup(
+    `
       <div class="amap-info">
         <strong>${escapeHtml(loc.name)}</strong>
         <span>${escapeHtml(regionText(loc))}</span>
         <span>${escapeHtml(priceText(loc.day_price, loc.day_unit))} / ${escapeHtml(priceText(loc.night_price, loc.night_unit))}</span>
       </div>
-    `)
-    infoWindow.open(map, [loc.location.lng, loc.location.lat])
-  }
+    `,
+    center,
+    { offset: L.point(0, -30) },
+  )
 }
 
 function escapeHtml(value: string): string {
@@ -393,7 +428,6 @@ function openCreate() {
   editingId.value = null
   resetForm()
   drawer.value = 'form'
-  nextTick(() => initFormMap())
 }
 
 function openEdit(loc: ParkingLocation) {
@@ -418,13 +452,8 @@ function openEdit(loc: ParkingLocation) {
   existingImages.value = [...(loc.images ?? [])]
   uploadFiles.value = []
   uploadPreviews.value = []
+  formPlaceResults.value = []
   drawer.value = 'form'
-  nextTick(() => {
-    if (form.location) {
-      setFormSelection(form.location.lng, form.location.lat)
-    }
-    initFormMap()
-  })
 }
 
 function resetForm() {
@@ -448,22 +477,20 @@ function resetForm() {
   showCreateMall.value = false
   newMallName.value = ''
   saveError.value = ''
-  clearFormSelection()
-  formPlaceQuery.value = ''
   formPlaceResults.value = []
-  formMapReady.value = false
-  if (formMap) {
-    try {
-      formMap.destroy()
-    } catch {
-      // AMap 实例可能已被页面销毁，忽略重开抽屉时的清理错误。
-    }
-    formMap = null
+  if (formPlaceTimer) {
+    clearTimeout(formPlaceTimer)
+    formPlaceTimer = null
   }
-  formMarker = null
 }
 
 function closeDrawer() {
+  if (pickerOpen.value) closePicker()
+  formPlaceResults.value = []
+  if (formPlaceTimer) {
+    clearTimeout(formPlaceTimer)
+    formPlaceTimer = null
+  }
   drawer.value = null
   revokePreviews()
 }
@@ -620,8 +647,7 @@ async function runAddressSearch() {
   const results = await searchPlaces(keyword)
   if (results[0]) {
     searchQuery.value = keyword
-    map.setCenter([results[0].location.lng, results[0].location.lat])
-    map.setZoom(14)
+    map.setView([results[0].location.lat, results[0].location.lng], 14)
   }
   // 与 applyMapSearch 过滤分支同一个坑：searchQuery 变更会触发 watch → renderMarkers
   // → fitMarkers 覆写 mapStatus，必须等这一轮 flush 完再写，否则用户看不到搜索结果数。
@@ -650,31 +676,206 @@ async function locateMe() {
   locating.value = true
   try {
     if (!map) return
-    const AMap = await loadAMap()
-    const geolocation = new AMap.Geolocation({ enableHighAccuracy: true, timeout: 10000 })
-    map.addControl(geolocation)
-    geolocation.getCurrentPosition((status: string, result: any) => {
-      locating.value = false
-      if (status === 'complete' && result.position) {
-        map.setCenter([result.position.lng, result.position.lat])
-        map.setZoom(15)
+    if (!navigator.geolocation) {
+      mapStatus.value = '当前浏览器不支持定位，请手动搜索或选点'
+      return
+    }
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        locating.value = false
+        map.setView([position.coords.latitude, position.coords.longitude], 15)
         mapStatus.value = '已定位到当前位置'
-      } else {
+      },
+      () => {
+        locating.value = false
         mapStatus.value = '定位失败，请手动搜索或选点'
-      }
-    })
+      },
+      { enableHighAccuracy: true, timeout: 10000 },
+    )
   } catch {
     locating.value = false
     mapStatus.value = '定位功能不可用'
   }
 }
 
+function waitForPickerFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+  })
+}
+
+async function openMapPicker() {
+  const initial = form.location
+  pickerSelection.value = initial
+    ? {
+        lng: initial.lng,
+        lat: initial.lat,
+        address: form.address || `已选坐标 ${initial.lng.toFixed(6)}, ${initial.lat.toFixed(6)}`,
+      }
+    : null
+  pickerQuery.value = initial ? (form.address || '') : ''
+  pickerResults.value = []
+  pickerStatus.value = ''
+  pickerError.value = ''
+  pickerReady.value = false
+  pickerOpen.value = true
+
+  await nextTick()
+  await waitForPickerFrame()
+  await initPickerMap()
+}
+
+async function initPickerMap() {
+  if (!pickerOpen.value || pickerReady.value || !pickerMapEl.value) return
+  try {
+    if (!pickerMapEl.value) return
+    if (pickerMap) {
+      pickerMap.remove()
+      pickerMap = null
+    }
+    const center: [number, number] = pickerSelection.value
+      ? [pickerSelection.value.lat, pickerSelection.value.lng]
+      : [39.90923, 116.397428]
+    pickerMap = L.map(pickerMapEl.value, {
+      zoom: pickerSelection.value ? 16 : 12,
+      center,
+      zoomControl: false,
+      attributionControl: false,
+    })
+    addMapTiles(pickerMap)
+    pickerReady.value = true
+    pickerMap.on('click', (e: any) => {
+      setPickerSelection(e.latlng.lng, e.latlng.lat)
+    })
+    if (pickerSelection.value) {
+      setPickerMarker(pickerSelection.value.lng, pickerSelection.value.lat)
+    }
+    await nextTick()
+    pickerMap.invalidateSize()
+    setTimeout(() => pickerMap?.invalidateSize?.(), 100)
+  } catch (e) {
+    pickerError.value = e instanceof Error ? e.message : 'MAP_INIT_FAILED'
+    pickerReady.value = false
+  }
+}
+
+function setPickerSelection(
+  lng: number,
+  lat: number,
+  address?: string,
+  region?: PlaceRegion,
+  name?: string,
+) {
+  pickerSelection.value = {
+    lng,
+    lat,
+    address: address || `已选坐标 ${lng.toFixed(6)}, ${lat.toFixed(6)}`,
+    ...(name ? { name } : {}),
+    region,
+  }
+  setPickerMarker(lng, lat)
+  pickerStatus.value = pickerSelection.value.address
+}
+
+function setPickerMarker(lng: number, lat: number) {
+  if (!pickerMap) return
+  if (!pickerMarker) {
+    pickerMarker = L.marker([lat, lng], {
+      icon: parkingMarkerIcon(true),
+    })
+    pickerMarker.addTo(pickerMap)
+  }
+  pickerMarker.setLatLng([lat, lng])
+}
+
+function closePicker() {
+  pickerOpen.value = false
+  pickerReady.value = false
+  pickerResults.value = []
+  pickerSearching.value = false
+  pickerLocating.value = false
+  if (pickerMarker) {
+    pickerMarker.remove()
+    pickerMarker = null
+  }
+  if (pickerMap) {
+    try {
+      pickerMap.remove()
+    } catch {
+      // 地图实例可能已被页面销毁，忽略清理错误。
+    }
+    pickerMap = null
+  }
+}
+
+function confirmPicker() {
+  if (!pickerSelection.value) {
+    pickerStatus.value = '请先在地图上点击选点，或搜索一个地点'
+    return
+  }
+  form.location = {
+    lng: pickerSelection.value.lng,
+    lat: pickerSelection.value.lat,
+  }
+  form.address = pickerSelection.value.address
+  if (pickerSelection.value.name) form.name = pickerSelection.value.name
+  applyPlaceRegion(pickerSelection.value.region)
+  closePicker()
+}
+
+let pickerTimer: ReturnType<typeof setTimeout> | null = null
 let formPlaceTimer: ReturnType<typeof setTimeout> | null = null
+function searchPickerPlaces() {
+  const q = pickerQuery.value.trim()
+  if (!q) {
+    pickerResults.value = []
+    if (pickerTimer) {
+      clearTimeout(pickerTimer)
+      pickerTimer = null
+    }
+    return
+  }
+  if (pickerTimer) clearTimeout(pickerTimer)
+  pickerTimer = setTimeout(async () => {
+    pickerTimer = null
+    pickerSearching.value = true
+    pickerStatus.value = '正在搜索地点...'
+    try {
+      const results = await searchPlaces(q)
+      pickerResults.value = results.slice(0, 6)
+      pickerStatus.value = results.length ? `找到 ${results.length} 个地点` : '未找到匹配地点'
+    } finally {
+      pickerSearching.value = false
+    }
+  }, 300)
+}
+
+function selectPickerPlace(place: AmapPlaceResult) {
+  setPickerSelection(
+    place.location.lng,
+    place.location.lat,
+    place.address || place.name,
+    {
+      province: place.province,
+      city: place.city,
+      district: place.district,
+      district_code: place.district_code,
+    },
+    place.name,
+  )
+  pickerQuery.value = place.name
+  pickerResults.value = []
+  pickerMap?.setView([place.location.lat, place.location.lng], 16)
+}
+
 function searchFormPlaces() {
-  const q = formPlaceQuery.value.trim()
+  const q = form.address.trim()
   if (!q) {
     formPlaceResults.value = []
-    if (formPlaceTimer) { clearTimeout(formPlaceTimer); formPlaceTimer = null }
+    if (formPlaceTimer) {
+      clearTimeout(formPlaceTimer)
+      formPlaceTimer = null
+    }
     return
   }
   if (formPlaceTimer) clearTimeout(formPlaceTimer)
@@ -690,14 +891,39 @@ function searchFormPlaces() {
   }, 300)
 }
 
-function selectFormPlace(place: { name: string; address?: string; location: { lng: number; lat: number } }) {
-  setFormSelection(place.location.lng, place.location.lat, place.address || place.name)
+function selectFormPlace(place: AmapPlaceResult) {
+  form.location = { lng: place.location.lng, lat: place.location.lat }
   form.address = place.address || place.name
-  formPlaceQuery.value = place.name
+  form.name = place.name
+  applyPlaceRegion(place)
   formPlaceResults.value = []
-  if (map) {
-    map.setCenter([place.location.lng, place.location.lat])
-    map.setZoom(15)
+}
+
+async function locatePicker() {
+  if (!pickerMap || pickerLocating.value) return
+  pickerLocating.value = true
+  pickerStatus.value = '正在定位...'
+  try {
+    if (!navigator.geolocation) {
+      pickerStatus.value = '当前浏览器不支持定位，请手动搜索或点击地图选点'
+      return
+    }
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        pickerLocating.value = false
+        const { latitude, longitude } = position.coords
+        setPickerSelection(longitude, latitude, '当前位置')
+        pickerMap.setView([latitude, longitude], 16)
+      },
+      () => {
+        pickerLocating.value = false
+        pickerStatus.value = '定位失败，请手动搜索或点击地图选点'
+      },
+      { enableHighAccuracy: true, timeout: 10000 },
+    )
+  } catch {
+    pickerLocating.value = false
+    pickerStatus.value = '定位功能不可用'
   }
 }
 
@@ -723,10 +949,21 @@ watch(filtered, () => renderMarkers(), { deep: false })
 onMounted(init)
 onBeforeUnmount(() => {
   revokePreviews()
+  if (formPlaceTimer) {
+    clearTimeout(formPlaceTimer)
+    formPlaceTimer = null
+  }
   if (map) {
-    map.clearMap()
-    map.destroy()
+    map.remove()
     map = null
+  }
+  if (pickerMap) {
+    pickerMap.remove()
+    pickerMap = null
+  }
+  if (pickerMarker) {
+    pickerMarker.remove()
+    pickerMarker = null
   }
 })
 </script>
@@ -1117,18 +1354,33 @@ onBeforeUnmount(() => {
                 </div>
               </div>
 
-              <div class="place-search-wrap">
-                <div class="place-search-input">
-                  <Search :size="14" class="place-search-icon" />
-                  <input
-                    v-model="formPlaceQuery"
-                    class="input"
-                    placeholder="搜索地点（输入名称，如「望京SOHO」）"
-                    @input="searchFormPlaces"
-                    @focus="formPlaceQuery && formPlaceResults.length === 0 && searchFormPlaces()"
-                  />
-                  <span v-if="formPlaceSearching" class="place-spinner" />
-                </div>
+              <button type="button" class="location-pick-button" @click="openMapPicker">
+                <span class="location-pick-icon"><MapPin :size="18" /></span>
+                <span class="location-pick-text">
+                  <strong>{{ form.location ? '已选择位置' : '选择停车场位置' }}</strong>
+                  <small>
+                    {{
+                      form.location
+                        ? (form.address || `坐标 ${form.location.lng.toFixed(6)}, ${form.location.lat.toFixed(6)}`)
+                        : '打开地图，可搜索地址、定位或直接点击选点'
+                    }}
+                  </small>
+                </span>
+                <span class="location-pick-action">{{ form.location ? '重新选点' : '打开地图' }}</span>
+              </button>
+              <div v-if="form.location" class="location-pick-meta">
+                <span>坐标 {{ form.location.lng.toFixed(6) }}, {{ form.location.lat.toFixed(6) }}</span>
+                <span v-if="formRegionLabel !== '请选择省市县'" class="region-tag">{{ formRegionLabel }}</span>
+              </div>
+              <div class="address-search-wrap">
+                <textarea
+                  v-model="form.address"
+                  class="textarea"
+                  rows="2"
+                  placeholder="详细地址（输入名称自动联想，如「望京SOHO」）"
+                  @input="searchFormPlaces"
+                ></textarea>
+                <span v-if="formPlaceSearching" class="place-spinner" />
                 <div v-if="formPlaceResults.length" class="place-results">
                   <button
                     v-for="(place, i) in formPlaceResults"
@@ -1140,16 +1392,6 @@ onBeforeUnmount(() => {
                     <span class="place-name">{{ place.name }}</span>
                     <span v-if="place.address" class="place-addr">{{ place.address }}</span>
                   </button>
-                </div>
-              </div>
-
-              <textarea v-model="form.address" class="textarea" rows="2" placeholder="详细地址（自动回填或手动修改）"></textarea>
-              <div class="map-pick">
-                <div ref="formMapEl" class="form-map" />
-                <div class="map-pick-tip">
-                  <MapPin :size="14" />
-                  <span>{{ form.location ? `已选坐标 ${form.location.lng.toFixed(5)}, ${form.location.lat.toFixed(5)}` : '点击地图选点' }}</span>
-                  <span v-if="formRegionLabel !== '请选择省市县'" class="region-tag">{{ formRegionLabel }}</span>
                 </div>
               </div>
             </div>
@@ -1219,6 +1461,83 @@ onBeforeUnmount(() => {
             </button>
           </footer>
         </aside>
+      </div>
+
+      <div v-if="pickerOpen" class="map-picker-backdrop" @click.self="closePicker">
+        <section class="map-picker" role="dialog" aria-modal="true" aria-label="地图选点">
+          <header class="picker-head">
+            <div>
+              <span class="drawer-kicker">地图选点</span>
+              <h2>选择停车场位置</h2>
+            </div>
+            <button class="icon-btn" title="关闭" @click="closePicker"><X :size="17" /></button>
+          </header>
+
+          <div class="picker-body">
+            <div class="picker-toolbar">
+              <div class="picker-search-wrap">
+                <Search :size="15" class="picker-search-icon" />
+                <input
+                  v-model="pickerQuery"
+                  class="picker-search-input"
+                  placeholder="搜索地址、商场、写字楼或地点名称"
+                  @input="searchPickerPlaces"
+                  @keyup.enter="searchPickerPlaces"
+                />
+                <span v-if="pickerSearching" class="place-spinner" />
+              </div>
+              <button class="btn btn-sm picker-locate" :disabled="pickerLocating" @click="locatePicker">
+                <Navigation :size="14" />{{ pickerLocating ? '定位中' : '定位' }}
+              </button>
+            </div>
+
+            <div class="picker-map-wrap">
+              <div ref="pickerMapEl" class="picker-map">
+                <div v-if="pickerError" class="picker-map-fallback">
+                  <MapPin :size="28" />
+                  <div>地图暂时不可用：{{ pickerError }}</div>
+                  <span>请检查高德 JS Key 与域名白名单。</span>
+                  <button class="btn btn-sm" @click="pickerReady = false; pickerError = ''; initPickerMap()">重试加载</button>
+                </div>
+              </div>
+
+              <div v-if="pickerResults.length" class="picker-results">
+                <button
+                  v-for="(place, i) in pickerResults"
+                  :key="i"
+                  class="picker-result"
+                  @click="selectPickerPlace(place)"
+                >
+                  <MapPin :size="14" />
+                  <span class="picker-result-text">
+                    <strong>{{ place.name }}</strong>
+                    <small v-if="place.address">{{ place.address }}</small>
+                  </span>
+                </button>
+              </div>
+
+              <div v-if="pickerStatus" class="picker-map-status">{{ pickerStatus }}</div>
+            </div>
+          </div>
+
+          <footer class="picker-foot">
+            <div class="picker-selection">
+              <MapPin :size="15" />
+              <span>
+                {{
+                  pickerSelection
+                    ? pickerSelection.address
+                    : '尚未选点，请搜索地址、定位或直接点击地图'
+                }}
+              </span>
+            </div>
+            <div class="foot-spacer" />
+            <button class="btn" @click="closePicker">取消</button>
+            <button class="btn btn-primary" :disabled="!pickerSelection" @click="confirmPicker">
+              <Check :size="15" />确认使用
+            </button>
+          </footer>
+        </section>
       </div>
     </Teleport>
   </div>
@@ -1314,10 +1633,57 @@ onBeforeUnmount(() => {
 .record-price .num { font-size: 14px; font-weight: 700; letter-spacing: -.2px; }
 .record-price .unit, .record-price .label { font-size: 10.5px; color: var(--ink-3, var(--text-secondary)); }
 .free-chip { height: 20px; padding: 0 7px; border-radius: 6px; background: var(--chip-neutral, var(--nav-hover)); border: 1px solid var(--line, var(--surface-border)); color: var(--ink-2, var(--text-secondary)); font-size: 10.5px; font-weight: 600; display: inline-flex; align-items: center; margin-top: 8px; white-space: nowrap; }
-.map-wrap { position: relative; border-radius: 8px; overflow: hidden; min-height: 640px; border: 1px solid var(--line, var(--surface-border)); }
-.map-canvas, .form-map { width: 100%; height: 100%; background: #eef0f3; }
+.map-wrap { position: relative; isolation: isolate; border-radius: 8px; overflow: hidden; min-height: 640px; border: 1px solid var(--line, var(--surface-border)); }
+.map-canvas { width: 100%; height: 100%; background: #eef0f3; }
 .map-canvas { min-height: 640px; }
-.form-map { min-height: 260px; border-radius: 10px; border: 1px solid var(--line, var(--surface-border)); }
+.map-canvas :deep(.leaflet-container),
+.picker-map :deep(.leaflet-container) {
+  position: relative;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  background: #eef0f3;
+  font-family: inherit;
+}
+.map-canvas :deep(.parking-map-marker),
+.picker-map :deep(.parking-map-marker) {
+  background: transparent;
+  border: none;
+}
+.map-canvas :deep(.parking-marker-dot),
+.picker-map :deep(.parking-marker-dot) {
+  display: block;
+  width: 18px;
+  height: 18px;
+  margin: 6px auto;
+  border-radius: 50%;
+  background: var(--violet, #5533ff);
+  border: 3px solid #fff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .28);
+}
+.map-canvas :deep(.parking-map-marker.active .parking-marker-dot),
+.picker-map :deep(.parking-map-marker.active .parking-marker-dot) {
+  background: #ff6b81;
+  box-shadow: 0 0 0 5px rgba(255, 107, 129, .18), 0 2px 8px rgba(0, 0, 0, .28);
+}
+.map-canvas :deep(.amap-info),
+.picker-map :deep(.amap-info) {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 150px;
+  font-size: 12px;
+  color: var(--ink, #1b1b1b);
+}
+.map-canvas :deep(.amap-info strong),
+.picker-map :deep(.amap-info strong) {
+  font-weight: 650;
+}
+.map-canvas :deep(.amap-info span),
+.picker-map :deep(.amap-info span) {
+  color: var(--ink-2, #666);
+  font-size: 11px;
+}
 .map-fallback { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 640px; color: var(--ink-3, var(--text-secondary)); background: var(--chip-neutral, var(--nav-hover)); padding: 30px; text-align: center; }
 .map-fallback span { font-size: 12px; max-width: 380px; }
 .map-controls { position: absolute; right: 14px; top: 14px; z-index: 5; display: flex; flex-direction: column; gap: 8px; }
@@ -1373,20 +1739,52 @@ onBeforeUnmount(() => {
 .new-mall-row { display: flex; gap: 8px; align-items: center; }
 .new-mall-row .input { margin: 0; flex: 1; }
 .confirm-mall { margin-top: 8px; background: var(--violet-soft, var(--accent-soft)); border-color: var(--violet-line); color: var(--violet, var(--accent)); }
-.place-search-wrap { position: relative; margin-bottom: 10px; }
-.place-search-input { position: relative; display: flex; align-items: center; }
-.place-search-icon { position: absolute; left: 10px; color: var(--ink-3, var(--text-secondary)); pointer-events: none; z-index: 1; }
-.place-search-input .input { padding-left: 32px; width: 100%; }
-.place-spinner { position: absolute; right: 10px; width: 14px; height: 14px; border: 2px solid var(--line, var(--surface-border)); border-top-color: var(--accent, #2563eb); border-radius: 50%; animation: place-spin 0.6s linear infinite; }
-@keyframes place-spin { to { transform: rotate(360deg); } }
-.place-results { position: absolute; top: 100%; left: 0; right: 0; background: var(--card, var(--surface)); border: 1px solid var(--line, var(--surface-border)); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.12); z-index: 20; max-height: 220px; overflow-y: auto; margin-top: 4px; }
+.address-search-wrap { position: relative; margin-bottom: 10px; }
+.address-search-wrap .textarea { margin-bottom: 0; }
+.address-search-wrap .place-spinner { top: 18px; right: 12px; }
+.place-results { position: static; margin-top: 6px; background: var(--card, var(--surface)); border: 1px solid var(--line, var(--surface-border)); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.12); max-height: 220px; overflow-y: auto; }
 .place-result { display: flex; align-items: center; gap: 8px; width: 100%; padding: 9px 12px; border: none; background: none; color: var(--ink, var(--text)); font-size: 13px; cursor: pointer; text-align: left; transition: background .1s; }
 .place-result:hover { background: var(--hover, var(--nav-hover)); }
 .place-result .place-name { font-weight: 500; white-space: nowrap; color: var(--ink, var(--text)); }
 .place-result .place-addr { color: var(--ink-3, var(--text-secondary)); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.map-pick { position: relative; }
-.map-pick-tip { display: flex; align-items: center; gap: 7px; margin-top: 8px; font-size: 12px; color: var(--ink-2, var(--text-secondary)); flex-wrap: wrap; }
+.location-pick-button { position: relative; z-index: 1; width: 100%; display: flex; align-items: center; gap: 10px; min-height: 64px; border: 1px solid var(--violet-line, var(--line, var(--surface-border))); border-radius: 8px; background: var(--violet-soft, var(--accent-soft)); color: var(--violet, var(--accent)); padding: 10px 12px; text-align: left; cursor: pointer; transition: border .12s, background .12s; font-family: inherit; }
+.location-pick-button:hover { border-color: var(--violet, var(--accent)); }
+.location-pick-icon { width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; background: var(--violet-solid, var(--accent)); color: #fff; flex-shrink: 0; }
+.location-pick-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.location-pick-text strong { color: var(--ink, var(--text)); font-size: 13px; font-weight: 650; }
+.location-pick-text small { color: var(--ink-2, var(--text-secondary)); font-size: 11.5px; line-height: 1.45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.location-pick-action { color: var(--violet, var(--accent)); font-size: 12px; font-weight: 650; white-space: nowrap; }
+.location-pick-meta { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 11.5px; color: var(--ink-2, var(--text-secondary)); flex-wrap: wrap; }
 .region-tag { margin-left: auto; padding: 3px 8px; border-radius: 99px; background: var(--chip-neutral, var(--nav-hover)); color: var(--ink-2, var(--text-secondary)); }
+
+.map-picker-backdrop { position: fixed; inset: 0; z-index: 130; background: rgba(0,0,0,.56); backdrop-filter: blur(3px); display: grid; place-items: center; padding: 20px; }
+.map-picker { width: min(1080px, 100%); height: min(760px, calc(100dvh - 40px)); background: var(--card, var(--surface)); color: var(--ink, var(--text)); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 24px 80px rgba(0,0,0,.28); animation: picker-in .18s ease; }
+@keyframes picker-in { from { transform: translateY(10px) scale(.985); opacity: 0; } to { transform: translateY(0) scale(1); opacity: 1; } }
+.picker-head { min-height: 64px; padding: 14px 18px; border-bottom: 1px solid var(--line, var(--surface-border)); display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.picker-head h2 { margin: 4px 0 0; font-size: 17px; font-weight: 700; letter-spacing: 0; }
+.picker-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.picker-toolbar { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line, var(--surface-border)); }
+.picker-search-wrap { position: relative; flex: 1; min-width: 0; }
+.picker-search-icon { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--ink-3, var(--text-secondary)); pointer-events: none; }
+.picker-search-input { width: 100%; height: 36px; border: 1px solid var(--line, var(--surface-border)); border-radius: 6px; background: var(--bg, var(--surface)); color: var(--ink, var(--text)); padding: 0 34px 0 34px; outline: none; font-size: 13px; }
+.picker-search-input:focus { border-color: var(--violet, var(--accent)); }
+.place-spinner { position: absolute; right: 11px; top: 50%; transform: translateY(-50%); width: 14px; height: 14px; border: 2px solid var(--line, var(--surface-border)); border-top-color: var(--violet, var(--accent)); border-radius: 50%; animation: place-spin 0.6s linear infinite; }
+@keyframes place-spin { to { transform: rotate(360deg); } }
+.picker-locate { height: 36px; flex-shrink: 0; }
+.picker-map-wrap { position: relative; isolation: isolate; flex: 1; min-height: 0; background: #eef0f3; }
+.picker-map { position: absolute; inset: 0; width: 100%; height: 100%; background: #eef0f3; }
+.picker-map-fallback { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--ink-3, var(--text-secondary)); background: var(--chip-neutral, var(--nav-hover)); padding: 30px; text-align: center; }
+.picker-map-fallback span { font-size: 12px; max-width: 380px; }
+.picker-results { position: absolute; z-index: 1000; top: 12px; left: 16px; width: min(420px, calc(100% - 32px)); max-height: min(320px, calc(100% - 110px)); overflow-y: auto; background: var(--card, var(--surface)); border: 1px solid var(--line, var(--surface-border)); border-radius: 8px; box-shadow: 0 12px 34px rgba(0,0,0,.16); }
+.picker-result { display: flex; align-items: center; gap: 9px; width: 100%; padding: 10px 12px; border: none; background: none; color: var(--ink, var(--text)); font-size: 13px; cursor: pointer; text-align: left; transition: background .1s; }
+.picker-result:hover { background: var(--hover, var(--nav-hover)); }
+.picker-result-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.picker-result-text strong { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.picker-result-text small { color: var(--ink-3, var(--text-secondary)); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.picker-map-status { position: absolute; z-index: 1001; left: 16px; bottom: 14px; max-width: calc(100% - 32px); background: var(--card, var(--surface)); border: 1px solid var(--line, var(--surface-border)); border-radius: 8px; padding: 7px 10px; font-size: 11.5px; color: var(--ink-2, var(--text-secondary)); box-shadow: 0 2px 10px rgba(0,0,0,.08); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-foot { padding: 12px 16px; border-top: 1px solid var(--line, var(--surface-border)); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.picker-selection { min-width: 0; flex: 1; display: flex; align-items: center; gap: 7px; color: var(--ink-2, var(--text-secondary)); font-size: 12px; }
+.picker-selection span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fee-form-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
 .field label { display: block; margin-bottom: 6px; font-size: 11.5px; color: var(--ink-2, var(--text-secondary)); }
 .price-input { display: flex; gap: 6px; }

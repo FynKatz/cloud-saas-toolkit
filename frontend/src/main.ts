@@ -10,6 +10,23 @@ import './style.css'
 import '@fontsource-variable/roboto'
 import App from './App.vue'
 
+// LastPass injects a zero-size [data-lastpass-root] host whose closed shadow
+// tree can sit above the app and intercept pointer events. Keep the extension
+// installed, but remove that host so normal UI remains clickable.
+function neutralizeLastPassOverlay() {
+  document.querySelectorAll('[data-lastpass-root]').forEach((node) => node.remove())
+}
+
+function installLastPassOverlayGuard() {
+  neutralizeLastPassOverlay()
+  const observer = new MutationObserver((mutations) => {
+    for (const mutation of mutations) {
+      if (mutation.addedNodes.length) neutralizeLastPassOverlay()
+    }
+  })
+  observer.observe(document.body, { childList: true })
+}
+
 const router = createRouter({
   history: createWebHistory(),
   routes,
@@ -23,6 +40,8 @@ const app = createApp(App)
 app.use(router)
 app.use(pinia)
 app.use(i18n)
+
+installLastPassOverlayGuard()
 
 const isV2 = import.meta.env.VITE_NAV_V2 === '1'
 if (isV2) {

@@ -1,8 +1,9 @@
 // Edge Function: amap-place
 // POI 关键字搜索（停车页「地图搜索」按钮的服务端）。
 //
-// 为什么不用前端 AMap.PlaceSearch：那条路要求 JS Key 的安全密钥，只有两种用法 ——
-//   1) jscode 写进前端 → 密钥进构建产物，任何人可趴，已明确否决；
+// 为什么不用前端 AMap.PlaceSearch：
+//   1) POI 检索应走服务端 Web服务 Key，避免把 Web 服务能力暴露到前端。
+//      JS 安全密钥本身仍用于底图/覆盖物加载（见 frontend/src/lib/amap.ts）。
 //   2) serviceHost 代理 → 实测不可行：高德对 platform=JS 的 restapi 请求会校验来源，
 //      从 Supabase 出口 IP 一律回 SERVICE_NOT_AVAILABLE(10002)，带上 jscode 也一样。
 // 这里改用 **Web服务 Key + 普通参数**（不带 platform=JS），实测从 Supabase 出口可用，
@@ -73,7 +74,7 @@ Deno.serve(async (req) => {
     key: AMAP_WEB_KEY,
     offset: String(limit),
     page: '1',
-    extensions: 'base',
+    extensions: 'all',
   })
   let apiUrl: string
   if (hasCenter) {
@@ -112,8 +113,10 @@ Deno.serve(async (req) => {
       return {
         name: String(p.name ?? ''),
         address: typeof p.address === 'string' ? p.address : undefined,
+        province: String(p.pname ?? ''),
         city: String(p.cityname ?? ''),
         district: String(p.adname ?? ''),
+        district_code: String(p.adcode ?? ''),
         location: { lng, lat },
       }
     })

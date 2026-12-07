@@ -27,6 +27,11 @@ interface GeocodeResult {
 }
 
 export function loadAMap(): Promise<AMapLike> {
+  const securityJsCode = import.meta.env.VITE_AMAP_SECURITY_JS_CODE as string | undefined
+  if (securityJsCode) {
+    window._AMapSecurityConfig = { securityJsCode }
+  }
+
   if (window.AMap) return Promise.resolve(window.AMap as AMapLike)
   if (loadPromise) return loadPromise
 
@@ -35,13 +40,9 @@ export function loadAMap(): Promise<AMapLike> {
     return Promise.reject(new Error('AMAP_JS_KEY_MISSING'))
   }
 
-  // 注意：这把 JS Key 在控制台启用了「安全密钥」，但这里**故意不配 jscode / serviceHost**。
-  // 实测底图、marker、缩放、覆盖物、地图选点都不校验 jscode；只有 PlaceSearch / Geocoder
-  // 这类检索服务需要它，而这两种能力本工程的正确做法是走服务端 Web服务 Key：
-  //   地址解析 → Edge Function `amap_geocode`
-  //   POI 搜索 → Edge Function `amap-place`
-  // 于是密钥完全不进前端。serviceHost 代理这条路已实测否决：高德对 platform=JS 的
-  // restapi 请求从 Supabase 出口 IP 一律回 SERVICE_NOT_AVAILABLE(10002)。
+  // 高德控制台启用了 JS 安全密钥后，底图瓦片、覆盖物和 Map 实例初始化同样会校验
+  // securityJsCode；只在加载前注入 `_AMapSecurityConfig` 才能拿到可用瓦片。
+  // POI 检索 / 地址解析仍走服务端 Web 服务 Key，不经过前端 AMap.PlaceSearch。
   loadPromise = new Promise((resolve, reject) => {
     const script = document.createElement('script')
     // 只加载 Geolocation：PlaceSearch / Geocoder 已改走服务端 Edge Function，
@@ -74,6 +75,16 @@ export function loadAMap(): Promise<AMapLike> {
 export interface AMapStatus {
   ok: boolean
   error?: string
+}
+
+export interface AmapPlaceResult {
+  name: string
+  address?: string
+  province?: string
+  city?: string
+  district?: string
+  district_code?: string
+  location: { lng: number; lat: number }
 }
 
 export async function amapStatus(): Promise<AMapStatus> {
@@ -134,11 +145,11 @@ export async function geocodeAddress(address: string): Promise<GeocodeResult | n
 export async function searchPlaces(
   keyword: string,
   center?: { lng: number; lat: number },
-): Promise<Array<{ name: string; address?: string; location: { lng: number; lat: number } }>> {
+): Promise<AmapPlaceResult[]> {
   const query = keyword.trim()
   if (!query) return []
   const { data, error } = await supabase.functions.invoke<{
-    results?: Array<{ name: string; address?: string; location: { lng: number; lat: number } }>
+    results?: AmapPlaceResult[]
   }>('amap-place', { body: { keywords: query, center, radius: 5000, limit: 10 } })
   if (error || !data?.results) return []
   return data.results

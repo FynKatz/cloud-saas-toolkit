@@ -118,16 +118,19 @@ QA 数据统一 `QA_` 前缀，验证后已按 `AGENTS §7` 全删；
 
 | 环境变量 | 前缀 | 类型 | 鉴权方式 | 现状 |
 |---|---|---|---|---|
-| `VITE_AMAP_JS_KEY` | `645b` | Web端(JS API) | 域名白名单 | 只负责**地图显示**，前端公开可见，可接受 |
+| `VITE_AMAP_JS_KEY` | `645b` | Web端(JS API) | 域名白名单 + JS 安全密钥 | 只负责**地图显示**，前端公开可见，可接受 |
+| `VITE_AMAP_SECURITY_JS_CODE` | `9a99` | JS API 安全密钥 | 加载 AMap SDK 前注入 `_AMapSecurityConfig` | 必须进入前端 bundle；服务端 Web 服务 Key 仍不进入 |
 | `AMAP_WEB_KEY` | `34e4` | Web服务 | 不设 IP 白名单 | 负责**所有检索能力**，只存在于服务端 |
 
-**结论：前端不含任何高德机密。** `securityJsCode` / `serviceHost` / `VITE_AMAP_SECURITY_CODE`
-全部已从代码与环境变量中移除，`grep -rl <密钥> frontend/dist/` 为 0 命中。
+**结论：前端只含 JS 安全密钥，不含 Web 服务 Key。** `securityJsCode` 是 JS SDK 在浏览器内
+校验底图、覆盖物和 Map 实例所必需的官方字段，必须进入 bundle；`AMAP_WEB_KEY` 与
+`SUPABASE_SERVICE_ROLE_KEY` 等 C 级服务端密钥仍不进入前端。`serviceHost` 代理路线仍否决。
 
 分工与实测依据：
 
-- **地图显示不需要安全密钥。** 底图、marker、缩放、覆盖物、地图选点、定位都不校验 jscode，
-  所以 JS Key 保持「只有域名白名单」这一种最简单的用法。
+- **地图显示需要 JS 安全密钥。** 2026-12-01 实测，在未注入 `securityJsCode` 时，底图瓦片
+  请求返回 `INVALID_USER_DOMAIN`，`window.AMap.getConfig().jscode` 为空；注入后地图恢复。
+  因此 JS Key 使用「域名白名单 + `securityJsCode`」这一形态，不再是仅域名白名单。
 - **检索能力全部走服务端 Web服务 Key**，与 JS Key 的安全密钥彻底解绑：
   `地址解析 → Edge Function amap_geocode`（已有）、
   `POI 搜索 → Edge Function amap-place`（本轮新增，签名与原前端 `searchPlaces()` 一致，
@@ -136,9 +139,8 @@ QA 数据统一 `QA_` 前缀，验证后已按 `AGENTS §7` 全删；
   校验来源，从 Supabase 出口 IP 一律 `SERVICE_NOT_AVAILABLE(10002)`，带合法 jscode 也一样；
   而同一出口用 Web服务 Key 的普通参数搜 POI 是 `info:OK`（探针实测 68 条）。
   探针函数 `amap-probe` 与失败的 `amap-service` 均已删除，不留公开中转面。
-- 高德 JS Key 的**域名白名单已生效**（判据是反向的：`example.com` 与 `127.0.0.1:4173`
-  报 `INVALID_USER_DOMAIN`，生产域名干净）。本地按决定不加入白名单，
-  因此本地只剩「地图显示可用、检索由服务端兜」，行为与生产一致。
+- 高德 JS Key 的**域名白名单已生效**（判据是反向的：未授权域名报 `INVALID_USER_DOMAIN`）。
+  本地回归域 `10.196.59.126:4173` 需要 `securityJsCode` 才能显示底图；生产域名同样走该注入。
 - 顺带修掉一个从未被定位的长期缺陷：`PlaceSearch` / `Geocoder` 此前一律
   `INVALID_USER_SCODE`，即「地图搜索」从来没工作过。生产实测现在返回
   `找到 2 个地点` 并移动视野。

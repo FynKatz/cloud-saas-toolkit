@@ -507,7 +507,7 @@ frontend/src/
 
 安全实测证据（2026-11-13，真实 Supabase 会话，非 DEV 离线种子）：
 
-**2026-11-25 补：检索能力全部迁到服务端，前端不再持有任何高德机密。**
+**2026-11-25 补：检索能力全部迁到服务端。**
 
 排查域名白名单时顺带发现一个长期缺陷：`PlaceSearch` / `Geocoder` 在**任意域名**下都返回
 `INVALID_USER_SCODE` —— 这把 JS Key 在控制台已启用安全密钥，而 `lib/amap.ts` 只传了 `key`。
@@ -529,12 +529,17 @@ frontend/src/
    `lib/amap.ts` 的 `searchPlaces()` 签名与返回结构不变，调用方零改动；
    传 `center` 时函数内部自动改走高德 `place/around` 周边搜索，保留原
    `searchNearBy(keyword, center, 5000)` 语义。
-   同时把 `maps.js` 的插件列表收敛为仅 `AMap.Geolocation`，并删掉
-   `_AMapSecurityConfig` / `VITE_AMAP_SECURITY_CODE` / `VITE_AMAP_SERVICE_HOST`。
+   同时把 `maps.js` 的插件列表收敛为仅 `AMap.Geolocation`。
 
-验证（生产站点，真实登录态）：底图与 marker 正常且 `typeof _AMapSecurityConfig === 'undefined'`；
+验证（生产站点，真实登录态）：底图与 marker 正常；
 「地图搜索」输入 `虹桥天地` 回车 → `找到 2 个地点` 且视野移动；
-`grep -rl <密钥> frontend/dist/` 0 命中。
+`AMAP_WEB_KEY` 在 `frontend/dist/` 0 命中。
+
+**2026-12-01 修正：底图也需要 JS 安全密钥。** 上一轮“底图、marker、缩放、选点不校验
+jscode”的结论在本地回归域上不成立：未注入 `securityJsCode` 时底图瓦片返回
+`INVALID_USER_DOMAIN`。现改为加载 AMap SDK 前设置
+`window._AMapSecurityConfig = { securityJsCode }`，同时继续用服务端 Web 服务 Key 做检索。
+该 JS 安全密钥按 AMap 官方 SDK 要求进入前端 bundle；Web 服务 Key 仍不进入。
 
 顺带修掉一处状态竞态：`runAddressSearch` 在写结果数之前没等 `watch(filtered)` 那轮 flush，
 提示会被 `renderMarkers` 的「暂无坐标，点击添加或使用地图搜索」覆盖，已补 `await nextTick()`。
