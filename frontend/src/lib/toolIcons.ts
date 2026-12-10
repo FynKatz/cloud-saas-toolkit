@@ -16,6 +16,7 @@ const TOOL_GLYPH: Record<string, CuIconName> = {
   Puzzle: 'puzzle',
   Heading: 'heading',
   Activity: 'activity',
+  Scale: 'scale',
 }
 
 /**

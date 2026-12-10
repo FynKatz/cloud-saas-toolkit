@@ -5,7 +5,7 @@
  * 因此渲染侧只需要处理 <path>，不存在 SVG 命名空间与动态标签的问题。
  */
 
-export type CuIconName = 'database' | 'zap' | 'container' | 'keyboard' | 'car' | 'list-todo' | 'film' | 'image' | 'hash' | 'puzzle' | 'heading' | 'box' | 'download' | 'home' | 'bell' | 'user-plus' | 'calendar' | 'search' | 'clock' | 'gem' | 'folder' | 'dots' | 'plus' | 'lock' | 'flag' | 'chevron-down' | 'panel-left' | 'panel-left-open' | 'sun' | 'moon' | 'globe' | 'logout' | 'grid-dots' | 'x' | 'activity'
+export type CuIconName = 'database' | 'zap' | 'container' | 'keyboard' | 'car' | 'list-todo' | 'film' | 'image' | 'hash' | 'puzzle' | 'heading' | 'box' | 'download' | 'home' | 'bell' | 'user-plus' | 'calendar' | 'search' | 'clock' | 'gem' | 'folder' | 'dots' | 'plus' | 'lock' | 'flag' | 'chevron-down' | 'panel-left' | 'panel-left-open' | 'sun' | 'moon' | 'globe' | 'logout' | 'grid-dots' | 'x' | 'activity' | 'scale'
 
 export type CuGlyphEl = { d: string; f?: 1 }
 
@@ -195,5 +195,9 @@ export const CU_GLYPHS: Record<CuIconName, CuGlyphEl[]> = {
     { d: 'M4.7 18a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0 -2.6 0', f: 1, },
     { d: 'M10.7 18a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0 -2.6 0', f: 1, },
     { d: 'M16.7 18a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0 -2.6 0', f: 1, },
+  ],
+  'scale': [
+    { d: 'M4 8h16a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2Z' },
+    { d: 'M12 11h.01' },
   ],
 }

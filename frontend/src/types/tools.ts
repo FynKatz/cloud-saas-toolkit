@@ -33,6 +33,7 @@ export const TOOL_ROUTE_MAP: Record<string, string> = {
   movie: '/movie',
   todo: '/todo',
   'weight-management': '/weight-management',
+  'weight-log': '/weight-log',
 }
 
 export const toolPath = (tool: Pick<Tool, 'id' | 'route'>): string =>
