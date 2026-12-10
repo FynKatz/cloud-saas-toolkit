@@ -32,6 +32,7 @@ export const TOOL_ROUTE_MAP: Record<string, string> = {
   'pixabay-download': '/pixabay',
   movie: '/movie',
   todo: '/todo',
+  'weight-management': '/weight-management',
 }
 
 export const toolPath = (tool: Pick<Tool, 'id' | 'route'>): string =>

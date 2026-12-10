@@ -182,6 +182,12 @@ export const routes: RouteRecordRaw[] = [
         component: () => import('../views/MarkdownHeadingView.vue'),
   meta: { title: 'Markdown Heading', toolId: 'markdown-heading' },
       },
+      {
+        path: 'weight-management',
+        name: 'weight-management',
+        component: () => import('../views/WeightLossView.vue'),
+        meta: { title: '体重管理方案', toolId: 'weight-management' },
+      },
     ],
   },
 ]
@@ -240,6 +246,7 @@ export function setupRouterGuards(router: Router) {
             { id: 'word-count', name: '字数统计', category: '文本工具', sort_order: 10, writable: false, data_scope: 'none', icon: 'Hash' },
             { id: 'chrome-extension-packaging', name: 'Chrome 扩展打包', category: '文本工具', sort_order: 11, writable: false, data_scope: 'none', icon: 'Puzzle' },
             { id: 'markdown-heading', name: 'Markdown 标题工具', category: '文本工具', sort_order: 12, writable: false, data_scope: 'none', icon: 'Heading' },
+            { id: 'weight-management', name: '体重管理方案', category: '健康生活', sort_order: 13, writable: false, data_scope: 'none', icon: 'Activity' },
           ]
           toolsStore.tools = offlineTools as any
           toolsStore.initialized = true

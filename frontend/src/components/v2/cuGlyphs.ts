@@ -5,7 +5,7 @@
  * 因此渲染侧只需要处理 <path>，不存在 SVG 命名空间与动态标签的问题。
  */
 
-export type CuIconName = 'database' | 'zap' | 'container' | 'keyboard' | 'car' | 'list-todo' | 'film' | 'image' | 'hash' | 'puzzle' | 'heading' | 'box' | 'download' | 'home' | 'bell' | 'user-plus' | 'calendar' | 'search' | 'clock' | 'gem' | 'folder' | 'dots' | 'plus' | 'lock' | 'flag' | 'chevron-down' | 'panel-left' | 'panel-left-open' | 'sun' | 'moon' | 'globe' | 'logout' | 'grid-dots' | 'x'
+export type CuIconName = 'database' | 'zap' | 'container' | 'keyboard' | 'car' | 'list-todo' | 'film' | 'image' | 'hash' | 'puzzle' | 'heading' | 'box' | 'download' | 'home' | 'bell' | 'user-plus' | 'calendar' | 'search' | 'clock' | 'gem' | 'folder' | 'dots' | 'plus' | 'lock' | 'flag' | 'chevron-down' | 'panel-left' | 'panel-left-open' | 'sun' | 'moon' | 'globe' | 'logout' | 'grid-dots' | 'x' | 'activity'
 
 export type CuGlyphEl = { d: string; f?: 1 }
 
@@ -81,6 +81,9 @@ export const CU_GLYPHS: Record<CuIconName, CuGlyphEl[]> = {
     { d: 'M6 12h12', },
     { d: 'M6 20V4', },
     { d: 'M18 20V4', },
+  ],
+  'activity': [
+    { d: 'M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2' },
   ],
   'box': [
     { d: 'M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z', },
